@@ -459,7 +459,7 @@
       box.innerHTML = h; open = true;
     }
 
-    function fetchRemote(q, my) {
+    function fetchRemote(q, my, full) {
       var hist = historyMatches(q);
       loading = 2; draw(q);
       function add(list, src) {
@@ -469,7 +469,7 @@
         })).slice(0, 8);
       }
       function done() { if (my !== seq) return; loading--; draw(q); }
-      Native.geocode(q, bias(), { quick: true }).then(function (r) { add(r, 'geo'); }, function () {}).then(done);
+      Native.geocode(q, bias(), { quick: !full }).then(function (r) { add(r, 'geo'); }, function () {}).then(done);
       Native.suggest(q, bias()).then(function (r) { add(r, 'osm'); }, function () {}).then(done);
     }
 
@@ -479,7 +479,7 @@
       items = historyMatches(q); loading = 0;
       if (q.length < 3) { draw(q); return; }
       draw(q);
-      if (immediate) fetchRemote(q, my);
+      if (immediate) fetchRemote(q, my, true);
       else timer = setTimeout(function () { fetchRemote(q, my); }, 300);
     }
 
