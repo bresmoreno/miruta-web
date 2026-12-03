@@ -63,7 +63,10 @@
       rq.onsuccess = function () {
         var c = rq.result; if (!c) return;
         if (String(c.key).indexOf(today + '/') !== 0) c.delete();
-        else photoUrls[c.key] = URL.createObjectURL(c.value);
+        else {
+          var v = c.value, blob = v instanceof Blob ? v : new Blob([v.data], { type: v.type || 'image/jpeg' });
+          photoUrls[c.key] = URL.createObjectURL(blob);
+        }
         c.continue();
       };
     }).then(function () {
@@ -188,7 +191,10 @@
           if (!f) return reject(new Error('cancelled'));
           var date = todayISO(), key = date + '/' + String(stopId).replace(/[^A-Za-z0-9_-]/g, '') + '-' + Date.now();
           shrink(f, 1280).then(function (blob) {
-            return tx('readwrite', function (st) { st.put(blob, key); }).then(function () {
+            // se guarda como ArrayBuffer: Safari no siempre deja guardar Blobs en IndexedDB
+            return blob.arrayBuffer().then(function (buf) {
+              return tx('readwrite', function (st) { st.put({ data: buf, type: blob.type || 'image/jpeg' }, key); });
+            }).then(function () {
               photoUrls[key] = URL.createObjectURL(blob);
               resolve({ url: 'idb:' + key, date: date });
             }, function () {

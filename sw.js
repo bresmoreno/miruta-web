@@ -1,6 +1,6 @@
 /* MiRuta: guarda la app para que abra sin cobertura.
  * Con internet siempre pide la versión nueva; sin internet usa la guardada. */
-var CACHE = 'miruta-37d3471';
+var CACHE = 'miruta-4137ddd';
 var SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'native.js', 'optimizer.js', 'manifest.webmanifest',
   'vendor/leaflet.js', 'vendor/leaflet.css', 'vendor/xlsx.full.min.js', 'icons/icon-180.png', 'icons/icon-192.png'];
 self.addEventListener('install', function (e) {
