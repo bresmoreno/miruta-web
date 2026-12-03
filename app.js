@@ -166,6 +166,7 @@
   function stopChips(s) {
     var c = [];
     if (s.lat == null) c.push('<span class="chip warn">Sin ubicar: toca para corregir</span>');
+    else if (s.approx) c.push('<span class="chip">📍 portal aprox.</span>');
     if (s.type === 'recogida') c.push('<span class="chip pick">Recogida</span>');
     if (s.makeNext) c.push('<span class="chip acc">Siguiente</span>');
     if (s.order === 'first') c.push('<span class="chip acc">Primera</span>');
@@ -413,7 +414,7 @@
         e.count++;
         if (t >= e.last) {
           e.last = t;
-          e.extra = { access: s.access || '', phone: s.phone || '', note: s.note || '', type: s.type || 'entrega',
+          e.extra = { access: s.access || '', phone: s.phone || '', note: s.note || '', type: s.type || 'entrega', approx: !!s.approx,
             windows: (s.windows || []).map(function (w) { return [w[0], w[1]]; }) };
         }
       });
@@ -449,6 +450,7 @@
         var sub = x.src === 'hist'
           ? (x.extra.note ? esc(x.extra.note) + ' · ' : '') + (x.inRoute ? 'ya está en esta ruta' : 'usada ' + x.count + (x.count === 1 ? ' vez' : ' veces'))
           : esc(restAddr(x.label));
+        if (x.approx) sub = 'nº ' + esc(x.num) + ' sin ubicar exacto: se navega por la dirección · ' + sub;
         h += '<button type="button" data-si="' + i + '"><span class="sic">' + (x.src === 'hist' ? '🕘' : '📍') + '</span>' +
           '<span class="grow"><span class="st">' + esc(shortAddr(x.label)) + '</span><span class="small muted ss">' + sub + '</span></span></button>';
       });
@@ -460,17 +462,20 @@
     }
 
     function fetchRemote(q, my, full) {
-      var hist = historyMatches(q);
-      loading = 2; draw(q);
+      var hist = historyMatches(q), num = houseNumber(q);
+      loading = 3; draw(q);
       function add(list, src) {
         if (my !== seq) return;
-        items = mergeSuggestions(items.length ? items : hist, (list || []).map(function (x) {
-          return { label: x.label, lat: +x.lat, lng: +x.lng, src: src };
-        })).slice(0, 8);
+        var fresh = (list || []).map(function (x) { return withNumber({ label: x.label, lat: +x.lat, lng: +x.lng, src: src, portal: x.portal }, num); });
+        var base = (items.length ? items : hist);
+        items = mergeSuggestions(base, fresh)
+          .sort(function (a, b) { return (a.src === 'hist' ? 0 : a.approx ? 2 : 1) - (b.src === 'hist' ? 0 : b.approx ? 2 : 1); })
+          .slice(0, 8);
       }
       function done() { if (my !== seq) return; loading--; draw(q); }
       Native.geocode(q, bias(), { quick: !full }).then(function (r) { add(r, 'geo'); }, function () {}).then(done);
       Native.suggest(q, bias()).then(function (r) { add(r, 'osm'); }, function () {}).then(done);
+      Native.cartociudad(q, bias()).then(function (r) { add(r, 'ign'); }, function () {}).then(done);
     }
 
     function update(immediate) {
@@ -506,8 +511,27 @@
     };
   }
 
+  // número de portal escrito por el usuario (no el código postal)
+  function houseNumber(q) {
+    var m = String(q || '').replace(/\b\d{5}\b/g, ' ').match(/(?:^|[\s,ºª°nN.])(\d{1,4}\s?[a-zA-Z]?)(?=[\s,]|$)/);
+    return m ? m[1].replace(/\s+/g, '').toUpperCase() : null;
+  }
+  // si la sugerencia no trae el número, se lo ponemos y la marcamos como aproximada
+  function withNumber(x, num) {
+    if (!num) return x;
+    var parts = String(x.label).split(','), first = parts[0].trim();
+    var has = new RegExp('(^|\\s)' + num.replace(/[^0-9A-Z]/g, '') + '(\\s|$)', 'i').test(first);
+    if (x.portal != null && String(x.portal) === num.replace(/\D/g, '') && has) return x;
+    if (has && x.portal == null) return x;
+    first = first.replace(/\s+\d{1,4}\s?[a-zA-Z]?$/, '');
+    parts[0] = first + ' ' + num;
+    return Object.assign({}, x, { label: parts.join(','), approx: true, num: num });
+  }
+
   function stopFromSuggestion(x) {
-    return newStop(x.label, x.lat, x.lng, x.src === 'hist' ? JSON.parse(JSON.stringify(x.extra)) : {});
+    var extra = x.src === 'hist' ? JSON.parse(JSON.stringify(x.extra)) : {};
+    if (x.approx) extra.approx = true;
+    return newStop(x.label, x.lat, x.lng, extra);
   }
 
   // ---------- fotos de los paquetes (se guardan solo durante el día) ----------
@@ -762,7 +786,7 @@
       s.status = prev.status; s.reason = prev.reason; s.doneAt = prev.doneAt; save(); render();
     });
     var nx = nextStop(r);
-    if (nx && S.settings.autoNav) setTimeout(function () { Native.navigate(S.settings.nav, nx.lat, nx.lng, nx.label); }, 600);
+    if (nx && S.settings.autoNav) setTimeout(function () { Native.navigate(S.settings.nav, nx.lat, nx.lng, nx.label, nx.approx); }, 600);
     if (!nx) setTimeout(function () { finishRoute(); }, 400);
   }
 
@@ -849,7 +873,7 @@
     };
     document.getElementById('st-save').onclick = function () {
       var before = JSON.stringify([s.lat, s.lng, s.windows, s.order, s.service]);
-      if (newLoc) { s.label = newLoc.label; s.lat = newLoc.lat; s.lng = newLoc.lng; s.prevId = null; }
+      if (newLoc) { s.label = newLoc.label; s.lat = newLoc.lat; s.lng = newLoc.lng; s.approx = !!newLoc.approx; s.prevId = null; }
       s.type = segs.type; s.order = segs.order; s.pkgs = pk;
       s.windows = wins.map(function (w) { return [toMin(w[0]), toMin(w[1])]; }).filter(function (w) { return w[0] != null && w[1] != null && w[1] > w[0]; });
       var sv = document.getElementById('st-svc').value; s.service = sv === '' ? null : Math.max(0, +sv);
@@ -1098,10 +1122,10 @@
     start: function () {
       var r = route(); r.status = 'drive'; r.startedAt = r.startedAt || Date.now(); numberStops(r); save();
       Native.keepScreenOn(true); go('drive');
-      var nx = nextStop(r); if (nx && S.settings.autoNav) Native.navigate(S.settings.nav, nx.lat, nx.lng, nx.label);
+      var nx = nextStop(r); if (nx && S.settings.autoNav) Native.navigate(S.settings.nav, nx.lat, nx.lng, nx.label, nx.approx);
     },
     drive: function () { go('drive'); },
-    nav: function (d) { var s = route().stops.find(function (x) { return x.id === d.id; }); if (s) Native.navigate(S.settings.nav, s.lat, s.lng, s.label); },
+    nav: function (d) { var s = route().stops.find(function (x) { return x.id === d.id; }); if (s) Native.navigate(S.settings.nav, s.lat, s.lng, s.label, s.approx); },
     mark: function (d) { mark(d.id, d.s); },
     fail: function (d) { failSheet(d.id); },
     unmark: function (d) { var s = route().stops.find(function (x) { return x.id === d.id; }); if (s) { s.status = 'pend'; s.reason = ''; s.doneAt = null; save(); render(); } },

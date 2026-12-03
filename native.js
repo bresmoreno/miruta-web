@@ -142,6 +142,43 @@
       }).filter(function (x) { return x.label; });
     },
 
+    // Callejero oficial de España (CartoCiudad, IGN): tiene los números de portal
+    cartociudad: async function (query, bias) {
+      var cpm = query.match(/\b(\d{5})\b/), cp = cpm ? cpm[1] : null;
+      var base = 'https://www.cartociudad.es/geocoder/api/geocoder/';
+      function get(u) { return withTimeout(fetch(u), 8000).then(function (r) { return r.json(); }).catch(function () { return []; }); }
+      var reqs = [get(base + 'candidates?limit=8&q=' + encodeURIComponent(query))];
+      if (cp) {
+        var street = query.replace(/\b\d{5}\b/, ' ').split(/[\s,]\d{1,4}[a-zA-Z]?(?=[\s,]|$)/)[0].replace(/[\s,]+$/, '').trim();
+        if (street.length >= 3) reqs.push(get(base + 'candidates?limit=6&cod_postal_filter=' + cp + '&q=' + encodeURIComponent(street)));
+      }
+      var lists = await Promise.all(reqs), seen = {}, out = [];
+      lists.forEach(function (l) { (Array.isArray(l) ? l : []).forEach(function (x) { if (!seen[x.id + x.address]) { seen[x.id + x.address] = 1; out.push(x); } }); });
+      // las calles sin coordenadas se piden aparte
+      await Promise.all(out.map(function (x) {
+        if (x.lat != null && x.lng != null) return null;
+        return get(base + 'find?q=' + encodeURIComponent(x.address) + '&id=' + encodeURIComponent(x.id) + '&type=' + encodeURIComponent(x.type))
+          .then(function (f) { if (f && f.lat != null) { x.lat = f.lat; x.lng = f.lng; } });
+      }));
+      function nice(t) {
+        return String(t || '').toLowerCase().replace(/(^|[\s(\/-])([a-záéíóúñü])/g, function (m, a, b) { return a + b.toUpperCase(); })
+          .replace(/\b(De|Del|La|Las|Los|El|Y)\b/g, function (w) { return w.toLowerCase(); }).replace(/^(.)/, function (c) { return c.toUpperCase(); });
+      }
+      return out.filter(function (x) { return x.lat != null && (x.type === 'portal' || x.type === 'callejero' || x.type === 'carretera'); })
+        .filter(function (x) {
+          if (cp || !bias) return true;
+          var dLat = (x.lat - bias.lat) * 111, dLng = (x.lng - bias.lng) * 89;
+          return Math.sqrt(dLat * dLat + dLng * dLng) < 120;
+        })
+        .map(function (x) {
+          var addr = String(x.address || ''), town = x.poblacion || x.muni || '';
+          var first = nice(addr.split(',')[0]);
+          var place = /\(([^)]+)\)/.test(addr) ? addr.match(/\(([^)]+)\)/)[1] : (addr.split(',')[1] || town).trim();
+          return { label: [first, place, x.postalCode, x.province].filter(Boolean).join(', '), lat: +x.lat, lng: +x.lng,
+            portal: x.type === 'portal' ? x.portalNumber : null };
+        });
+    },
+
     reverse: async function (lat, lng) {
       if (B) { try { return await withTimeout(call('reverse', [lat, lng]), 8000); } catch (e) { return null; } }
       try {
@@ -227,15 +264,21 @@
       if (B && B.deletePhoto && url.indexOf('/fotos/') > 0) B.deletePhoto(url);
     },
 
-    navigate: function (app, lat, lng, label) {
-      if (B) { B.navigate(app, lat, lng, label || ''); return; }
-      var ll = lat + ',' + lng;
+    // byText: navegar por la dirección escrita (cuando el número de portal no se encontró exacto)
+    navigate: function (app, lat, lng, label, byText) {
+      if (B) {
+        if (byText && label && B.navigateText) B.navigateText(app, label);
+        else B.navigate(app, lat, lng, label || '');
+        return;
+      }
+      var ll = byText && label ? encodeURIComponent(label) : lat + ',' + lng;
+      var wz = byText && label ? 'q=' + ll : 'll=' + ll;
       var web = app === 'waze'
-        ? 'https://waze.com/ul?ll=' + ll + '&navigate=yes'
+        ? 'https://waze.com/ul?' + wz + '&navigate=yes'
         : app === 'apple' ? 'https://maps.apple.com/?daddr=' + ll + '&dirflg=d'
         : 'https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=' + ll;
       if (!isIOS) { window.open(web, '_blank'); return; }
-      var scheme = app === 'waze' ? 'waze://?ll=' + ll + '&navigate=yes'
+      var scheme = app === 'waze' ? 'waze://?' + wz + '&navigate=yes'
         : app === 'apple' ? 'maps://?daddr=' + ll + '&dirflg=d'
         : 'comgooglemaps://?daddr=' + ll + '&directionsmode=driving';
       // si la app no está instalada, a los 1,5 s seguimos en la página y abrimos la versión web
